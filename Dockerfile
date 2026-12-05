@@ -22,19 +22,6 @@ RUN --mount=type=cache,id=s/3a138f12-84af-4eea-b7cf-38f2e8dc8251-npm,target=/roo
 COPY planningpoker-web/ ./
 RUN npm run build
 
-# Version lookup -------------------------------------------------------------
-# .git is not in the build context, so ask the public repo for its newest tag.
-# Railway supplies RAILWAY_GIT_COMMIT_SHA. If the newest tag points at that
-# commit the version is X.Y.Z; otherwise (including when Railway builds before
-# semantic-release has pushed the tag) it is X.Y.Z+<short sha>.
-FROM debian:bookworm-slim AS version
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends git ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
-COPY scripts/resolve-version.sh /resolve-version.sh
-ARG RAILWAY_GIT_COMMIT_SHA
-RUN sh /resolve-version.sh "${RAILWAY_GIT_COMMIT_SHA}" > /version.txt && cat /version.txt
-
 # Stage 2: native compile ----------------------------------------------------
 # Base stays ghcr.io/graalvm/native-image-community:25 (Oracle Linux 9, glibc
 # 2.34) so the native binary's glibc requirement stays <= the distroless
@@ -55,11 +42,14 @@ COPY planningpoker-web/build.gradle ./planningpoker-web/build.gradle
 COPY planningpoker-api ./planningpoker-api
 # Bring in the freshly built frontend so planningpoker-web:jar can package it
 COPY --from=web-builder /web/build ./planningpoker-web/build
-COPY --from=version /version.txt /version.txt
 RUN --mount=type=cache,id=s/3a138f12-84af-4eea-b7cf-38f2e8dc8251-gradle,target=/root/.gradle \
     gradle planningpoker-web:jar --no-daemon
+# .git is not in the build context, so /version reports the short SHA of the
+# commit Railway is building ("dev" when no SHA is passed in).
+ARG RAILWAY_GIT_COMMIT_SHA
 RUN --mount=type=cache,id=s/3a138f12-84af-4eea-b7cf-38f2e8dc8251-gradle,target=/root/.gradle \
-    gradle planningpoker-api:nativeCompile -PreleaseVersion="$(cat /version.txt)" --no-daemon
+    sha="$(printf '%.7s' "$RAILWAY_GIT_COMMIT_SHA")" && \
+    gradle planningpoker-api:nativeCompile -PreleaseVersion="${sha:-dev}" --no-daemon
 
 # Stage 3a: extract libz from debian -----------------------------------------
 # Distroless `base` ships glibc, ca-certificates, libssl and tzdata but not

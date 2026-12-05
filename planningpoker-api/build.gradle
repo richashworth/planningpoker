@@ -8,8 +8,8 @@ plugins {
 }
 
 // Resolve the version stamped into the JAR manifest, in order of precedence:
-//   1. -PreleaseVersion=X.Y.Z — passed by the Dockerfile, which has no .git
-//      (see scripts/resolve-version.sh).
+//   1. -PreleaseVersion=... — passed by the Dockerfile, which has no .git,
+//      as the short commit SHA.
 //   2. Latest reachable git tag — local and CI Gradle builds.
 //   3. gradle.properties `version` — placeholder when neither is available.
 def gitTagVersion = { ->

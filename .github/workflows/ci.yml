@@ -253,8 +253,7 @@ jobs:
         run: |
           VERSION=$(curl -fsS http://localhost:9000/version)
           echo "version: $VERSION"
-          echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-dev)?(\+[0-9a-f]{7})?$'
-          test "${VERSION#0.0.0}" = "$VERSION" || { echo "version lookup fell back" >&2; exit 1; }
+          test "$VERSION" = "${GITHUB_SHA:0:7}"
           SESS=$(curl -fsS -X POST http://localhost:9000/createSession \
             -H 'Content-Type: application/json' \
             -d '{"userName":"alice","schemeType":"fibonacci","includeUnsure":true,"isSpectator":false}' \
