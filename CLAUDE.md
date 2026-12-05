@@ -59,7 +59,7 @@ GRAALVM_HOME=$HOME/.sdkman/candidates/java/25.0.2-graalce \
 
 ## Architecture
 
-Two-module Gradle project: `planningpoker-web` (React 19 frontend) and `planningpoker-api` (Spring Boot 4.0 backend). In production, the frontend is packaged as a JAR containing static files under `META-INF/resources/`, which the API includes as a dependency. GraalVM native-image compiles the whole thing — backend code + embedded frontend resources — into a single self-contained binary served from a Linux container.
+Two-module Gradle project: `planningpoker-web` (React 19 frontend) and `planningpoker-api` (Spring Boot 4.2 backend). In production, the frontend is packaged as a JAR containing static files under `META-INF/resources/`, which the API includes as a dependency. GraalVM native-image compiles the whole thing — backend code + embedded frontend resources — into a single self-contained binary served from a Linux container.
 
 ### Frontend Stack
 
@@ -79,7 +79,7 @@ Two-module Gradle project: `planningpoker-web` (React 19 frontend) and `planning
 
 ### Backend
 
-- **Spring Boot 4.0** with Java 25
+- **Spring Boot 4.2** with Java 25
 - **State management:** All session state is in-memory (synchronized Guava `ListMultimap`). Session IDs are 12-char URL-safe Base64 tokens (9 random bytes from `SecureRandom`). A scheduled task (`ClearSessionsTask`) periodically clears all sessions.
 - **SPA routing:** `SpaWebConfig` forwards unknown routes to `index.html` so client-side routing works on page refresh.
 - **State sync:** After a mutation, `MessagingUtils.sendResultsMessage()` / `sendUsersMessage()` publishes a single typed `Message` envelope to the relevant `/topic/...`. Clients reconcile via a monotonic `round` (epoch) counter: a newer round replaces state, an equal round unions results, older rounds are ignored — so duplicate or out-of-order broadcasts are idempotent.
@@ -128,7 +128,7 @@ A real-time planning poker web app for distributed teams. Hosts pick an estimati
 
 ### Constraints
 
-- **Tech stack**: Spring Boot 4.0 + Java 25 backend, React 19 + MUI v9 + Redux 5 + RTK frontend — no new frameworks
+- **Tech stack**: Spring Boot 4.2 + Java 25 backend, React 19 + MUI v9 + Redux 5 + RTK frontend — no new frameworks
 - **In-memory state**: No database — all session state lives in `SessionManager` and is ephemeral
 - **No authentication**: users are identified by name within a session; the 12-char session ID is the only access control
 
@@ -143,10 +143,10 @@ A real-time planning poker web app for distributed teams. Hosts pick an estimati
 - JDK 25 via Eclipse Temurin (CI + local dev toolchain) and **GraalVM CE 25** (Docker build stage for `nativeCompile`; install locally via `sdk install java 25.0.2-graalce`)
 - Runtime container has no JVM — the native binary is the only executable
 - npm (frontend) - `planningpoker-web/package-lock.json` present (lockfile committed)
-- Gradle 8.14 (backend/build orchestration) - wrapper at `gradlew`
+- Gradle 9.9 (backend/build orchestration) - wrapper at `gradlew`
 ## Frameworks
 - React 19.2 - Frontend UI framework (`planningpoker-web/src/`)
-- Spring Boot 4.0.6 - Backend application framework (`planningpoker-api/`)
+- Spring Boot 4.2.0 - Backend application framework (`planningpoker-api/`)
 - MUI v9 (`@mui/material` ^9.0.0) - Component library with custom theme
 - `@emotion/react` ^11.11.0 and `@emotion/styled` ^11.11.0 - CSS-in-JS (required by MUI)
 - Redux 5.0.1 + `@reduxjs/toolkit` 2.11.2 - Global state store wired via `configureStore` in `planningpoker-web/src/App.jsx`
@@ -163,7 +163,7 @@ A real-time planning poker web app for distributed teams. Hosts pick an estimati
 - JUnit 6.0 (`junit-bom:6.0.3`) - Backend unit tests
 - Mockito 5.23 - Backend mocking
 - Vite 8.0 + `@vitejs/plugin-react` 6.0 - Frontend build and dev server (`planningpoker-web/vite.config.js`)
-- Gradle 8.14 - Backend build and packaging (`build.gradle`, `planningpoker-api/build.gradle`)
+- Gradle 9.9 - Backend build and packaging (`build.gradle`, `planningpoker-api/build.gradle`)
 - JaCoCo - Backend code coverage reporting (configured in `planningpoker-api/build.gradle`)
 - Spring Boot DevTools - Live reload in development
 ## Key Dependencies
@@ -181,7 +181,7 @@ A real-time planning poker web app for distributed teams. Hosts pick an estimati
 - `planningpoker-web/vite.config.js` - Vite build config: outDir `build/`, manual chunk splitting (vendor/mui/redux/charts), dev proxy rules to backend port 9000
 - `planningpoker-web/build.gradle` - Packages `build/` into JAR under `META-INF/resources/`
 - `planningpoker-api/build.gradle` - Spring Boot module + GraalVM Native Build Tools plugin; depends on web JAR via `files('../planningpoker-web/dist/libs/planningpoker-web.jar')`
-- `build.gradle` (root) - Sets Gradle 8.14 wrapper, Java 25 release target for all projects
+- `build.gradle` (root) - Sets Gradle 9.9 wrapper, Java 25 release target for all projects
 - `planningpoker-api/src/main/resources/application.properties` - WebSocket message size limits, actuator exposure, logging levels
 ## Platform Requirements
 - Node.js 22+
