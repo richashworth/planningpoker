@@ -44,8 +44,12 @@ COPY planningpoker-api ./planningpoker-api
 COPY --from=web-builder /web/build ./planningpoker-web/build
 RUN --mount=type=cache,id=s/3a138f12-84af-4eea-b7cf-38f2e8dc8251-gradle,target=/root/.gradle \
     gradle planningpoker-web:jar --no-daemon
+# .git is not in the build context, so /version reports the short SHA of the
+# commit Railway is building ("dev" when no SHA is passed in).
+ARG RAILWAY_GIT_COMMIT_SHA
 RUN --mount=type=cache,id=s/3a138f12-84af-4eea-b7cf-38f2e8dc8251-gradle,target=/root/.gradle \
-    gradle planningpoker-api:nativeCompile --no-daemon
+    sha="$(printf '%.7s' "$RAILWAY_GIT_COMMIT_SHA")" && \
+    gradle planningpoker-api:nativeCompile -PreleaseVersion="${sha:-dev}" --no-daemon
 
 # Stage 3a: extract libz from debian -----------------------------------------
 # Distroless `base` ships glibc, ca-certificates, libssl and tzdata but not
