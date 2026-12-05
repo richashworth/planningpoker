@@ -114,9 +114,9 @@ Deployed to Railway via a multi-stage `Dockerfile` that builds a GraalVM native-
 
 **Automated releases:** semantic-release runs after every green master push. Conventional commit prefixes drive version bumps: `fix:` → patch, `feat:` → minor, `BREAKING CHANGE` footer → major. `chore:`/`docs:`/`test:` commits produce no release. semantic-release publishes a `v{version}` tag and a GitHub release with auto-generated notes — **no JAR or binary is uploaded**, since Railway rebuilds from source. Config in `.releaserc.json`.
 
-**Version stamping:** `/version` reads from the JAR manifest, populated at build time from `git describe --tags --abbrev=0` (see `gitTagVersion()` in `planningpoker-api/build.gradle`). Railway clones with `.git`, so the resolved version matches the latest tag at clone time.
+**Version stamping:** `/version` reads from the JAR manifest. The Docker build context excludes `.git`, so `scripts/resolve-version.sh` looks up the newest `v*` tag on the public repo and the Dockerfile passes it to Gradle as `-PreleaseVersion`. Local Gradle builds use `git describe` (see `gitTagVersion()` in `planningpoker-api/build.gradle`); `gradle.properties` holds only a placeholder.
 
-**Version race:** Railway redeploys on master pushes; semantic-release publishes the tag in parallel. Railway typically clones before the new tag lands, so `/version` is at most one release behind the latest tag — same trade-off as before.
+**Version race:** Railway can build before semantic-release pushes the new tag. `/version` then shows the previous release plus the commit, e.g. `2.13.2+abc1234`; on Railway, a plain `X.Y.Z` means the tag matched the deployed commit.
 
 Live at: https://planning-poker.up.railway.app
 
