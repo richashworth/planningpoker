@@ -33,7 +33,7 @@ RUN npm run build
 # this tag's Gradle version in step with gradle/wrapper/gradle-wrapper.properties
 # when Dependabot bumps it.
 FROM ghcr.io/graalvm/native-image-community:25 AS native-builder
-COPY --from=gradle:9.6.1-jdk25-graal /opt/gradle /opt/gradle
+COPY --from=gradle:9.9.3-jdk25-graal /opt/gradle /opt/gradle
 ENV PATH="/opt/gradle/bin:${PATH}"
 WORKDIR /build
 COPY gradlew gradlew.bat settings.gradle build.gradle ./
