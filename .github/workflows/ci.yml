@@ -186,8 +186,16 @@ jobs:
       # Build the jar in its own step so compile/resolve failures show up
       # here with their real error, and so the backend start below is just a
       # JVM boot (seconds) instead of a cold Gradle run racing a timeout.
+      # Maven Central occasionally answers 429 and Gradle doesn't retry that,
+      # so retry the build a couple of times before failing.
       - name: Build backend
-        run: ./gradlew planningpoker-api:bootJar --no-daemon
+        run: |
+          for attempt in 1 2 3; do
+            ./gradlew planningpoker-api:bootJar --no-daemon && exit 0
+            echo "bootJar attempt $attempt failed" >&2
+            sleep $((attempt * 15))
+          done
+          exit 1
 
       - name: Start backend
         run: |
