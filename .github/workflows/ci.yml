@@ -183,16 +183,32 @@ jobs:
       - name: Install Playwright browsers
         run: cd planningpoker-web && npx playwright install chromium --with-deps
 
+      # Build the jar in its own step so compile/resolve failures show up
+      # here with their real error, and so the backend start below is just a
+      # JVM boot (seconds) instead of a cold Gradle run racing a timeout.
+      - name: Build backend
+        run: ./gradlew planningpoker-api:bootJar --no-daemon
+
       - name: Start backend
-        run: ./gradlew planningpoker-api:bootRun --no-daemon &
+        run: |
+          jar="$(ls -t planningpoker-api/build/libs/planningpoker-api-*.jar | grep -v -- '-plain' | head -1)"
+          nohup java -jar "$jar" > backend.log 2>&1 &
+          echo $! > backend.pid
 
       - name: Wait for backend
         run: |
-          for i in $(seq 1 90); do
+          for i in $(seq 1 60); do
+            if ! kill -0 "$(cat backend.pid)" 2>/dev/null; then
+              echo "Backend process exited early:" >&2
+              cat backend.log >&2
+              exit 1
+            fi
             curl -sf http://localhost:9000/actuator/health && exit 0
-            sleep 2
+            sleep 1
           done
-          echo "Backend failed to start" && exit 1
+          echo "Backend not healthy after 60s:" >&2
+          cat backend.log >&2
+          exit 1
 
       - name: Run Playwright tests
         run: cd planningpoker-web && npx playwright test --shard=${{ matrix.shard }}/2
@@ -202,7 +218,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: playwright-report-shard-${{ matrix.shard }}
-          path: planningpoker-web/test-results/
+          path: |
+            planningpoker-web/test-results/
+            backend.log
           retention-days: 7
 
   e2e-tests:
