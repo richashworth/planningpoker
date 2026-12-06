@@ -17,9 +17,10 @@ const fmtDateTime = (iso) =>
   new Date(iso).toLocaleString(undefined, {
     day: 'numeric',
     month: 'short',
-    hour: 'numeric',
+    hour: '2-digit',
     minute: '2-digit',
     second: '2-digit',
+    hourCycle: 'h23',
   })
 
 // includeInflight=true treats the live round as part of history (results screen, post-reveal).

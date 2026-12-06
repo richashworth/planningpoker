@@ -65,15 +65,15 @@ describe('SessionHistory', () => {
     cleanup()
   })
 
-  it('shows the date and the time to the second for a completed round', () => {
+  it('shows the date and a 24-hour time to the second for a completed round', () => {
+    // Built from local-time parts so the expected hour holds in any timezone
+    const timestamp = new Date(2026, 3, 21, 15, 7, 42).toISOString()
     renderWithStore(<SessionHistory />, {
-      preloadedState: baseState({
-        rounds: [{ ...completedRound, timestamp: '2026-04-21T10:00:42.000Z' }],
-      }),
+      preloadedState: baseState({ rounds: [{ ...completedRound, timestamp }] }),
     })
     fireEvent.click(screen.getByRole('button', { name: /Show session history/i }))
-    // Locale and timezone independent: day of month, then minutes and seconds
-    expect(screen.getByText(/21.*:\d{2}:42/)).toBeTruthy()
+    const shown = screen.getByText(/21.*15:07:42/)
+    expect(shown.textContent).not.toMatch(/[ap]\.?m/i)
   })
 
   describe('visibility', () => {
