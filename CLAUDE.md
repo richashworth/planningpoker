@@ -66,7 +66,7 @@ Two-module Gradle project: `planningpoker-web` (React 19 frontend) and `planning
 - **React 19** with functional components and hooks
 - **MUI v9** with custom dark/light theme (toggle in header)
 - **Redux 5** + `@reduxjs/toolkit` 2.x + react-redux 9 (`useSelector`/`useDispatch`)
-- **react-router-dom v6** (`Routes`, `useNavigate`)
+- **react-router-dom v7** (`Routes`, `useNavigate`; imported from `react-router-dom`)
 - **chart.js 4** + react-chartjs-2 v5 for results bar chart
 - **@stomp/stompjs** via custom `useStomp` hook for WebSocket
 - **Vite 8** for build/dev server
@@ -103,12 +103,12 @@ Two-module Gradle project: `planningpoker-web` (React 19 frontend) and `planning
 ## Testing
 
 - **Backend unit tests:** JUnit 5 + Mockito, run with `./gradlew planningpoker-api:test`. `nativeTest` (running unit tests as a native binary) is **not** wired up — JUnit Platform's launcher conflicts with native-image build-time initialization. Production binary is validated via Playwright e2e instead.
-- **E2E tests:** Playwright (chromium), 43 tests across `planning-poker.spec.js`, `session-labels-csv.spec.js`, and `epoch-flicker.spec.js`. Run with `cd planningpoker-web && npx playwright test` (Playwright config spins up backend + dev server automatically)
+- **E2E tests:** Playwright (chromium), 48 tests across `planning-poker.spec.js`, `session-labels-csv.spec.js`, and `epoch-flicker.spec.js`. Run with `cd planningpoker-web && npx playwright test` (Playwright config spins up backend + dev server automatically)
 - **CI:** GitHub Actions runs six jobs on every push to master and every PR: `lint` (ESLint + Prettier check + `spotlessCheck`) → `build-web` → `unit-tests` + `e2e-tests` + `native-image` (parallel) → `release` (semantic-release on master only). Test jobs require `build-web` to pass; `native-image` only requires `lint`. The `native-image` job builds the production `Dockerfile` and smoke-tests the running container against `/version`, `/createSession`, `/sessionUsers`, and `/stomp/info`.
 
 ## Deployment
 
-Deployed to Railway via a multi-stage `Dockerfile` that builds a GraalVM native-image binary from source on every master push. Stages: Node builds the React frontend → GraalVM CE 25 compiles the Spring Boot backend to a native ELF binary → `debian:bookworm-slim` (with `zlib1g` + `ca-certificates`) runs it. No JVM in the runtime stage. Reflection hints for the WebSocket broadcast types live in `NativeRuntimeHints.java` and are wired via `@ImportRuntimeHints` on the application class — Spring's AOT processor handles the rest automatically. Railway config in `railway.toml`; `startCommand = "/app/planningpoker"` is pinned. App reads `$PORT` env var (defaults to 9000). Health check at `/actuator/health`.
+Deployed to Railway via a multi-stage `Dockerfile` that builds a GraalVM native-image binary from source on every master push. Stages: Node builds the React frontend → GraalVM CE 25 compiles the Spring Boot backend to a native ELF binary → a distroless `base-debian12:nonroot` image runs it (only `libz.so.1` is copied in from a debian-slim helper stage). No JVM or shell in the runtime stage. Reflection hints for the WebSocket broadcast types live in `NativeRuntimeHints.java` and are wired via `@ImportRuntimeHints` on the application class — Spring's AOT processor handles the rest automatically. Railway config in `railway.toml`; `startCommand = "/app/planningpoker"` is pinned. App reads `$PORT` env var (defaults to 9000). Health check at `/actuator/health`.
 
 **Cold start:** native binary boots in <100 ms; user-perceived first request after Railway wakes a sleeping Free-tier container is ~1.7 s (down from ~30 s on the JVM build).
 
@@ -137,36 +137,35 @@ A real-time planning poker web app for distributed teams. Hosts pick an estimati
 - Java 25 - Backend source (`planningpoker-api/src/main/java/**/*.java`)
 - HTML - SPA entry point (`planningpoker-web/index.html`)
 ## Runtime
-- Node.js 22 (CI, dev server, Docker frontend build stage)
+- Node.js 22 (CI test jobs, dev server); Node 26 in the Docker frontend build stage and the CI `release` job (semantic-release 26 needs >=26.13)
 - JDK 25 via Eclipse Temurin (CI + local dev toolchain) and **GraalVM CE 25** (Docker build stage for `nativeCompile`; install locally via `sdk install java 25.0.2-graalce`)
 - Runtime container has no JVM — the native binary is the only executable
 - npm (frontend) - `planningpoker-web/package-lock.json` present (lockfile committed)
 - Gradle 9.9 (backend/build orchestration) - wrapper at `gradlew`
 ## Frameworks
-- React 19.2 - Frontend UI framework (`planningpoker-web/src/`)
+- React 19.3 - Frontend UI framework (`planningpoker-web/src/`)
 - Spring Boot 4.2.0 - Backend application framework (`planningpoker-api/`)
 - MUI v9 (`@mui/material` ^9.0.0) - Component library with custom theme
 - `@emotion/react` ^11.11.0 and `@emotion/styled` ^11.11.0 - CSS-in-JS (required by MUI)
-- Redux 5.0.1 + `@reduxjs/toolkit` 2.11.2 - Global state store wired via `configureStore` in `planningpoker-web/src/App.jsx`
-- react-redux 9.2 - React bindings (`useSelector`/`useDispatch`)
+- Redux 5.0.1 + `@reduxjs/toolkit` 2.15 - Global state store wired via `configureStore` in `planningpoker-web/src/App.jsx`
+- react-redux 9.3 - React bindings (`useSelector`/`useDispatch`)
 - Async actions are plain thunks (RTK's default middleware includes `redux-thunk`); no extra promise middleware
-- react-router-dom 6.20 - Client-side routing (`planningpoker-web/src/App.jsx`)
-- chart.js 4.4 + react-chartjs-2 5.2 - Results bar chart (`planningpoker-web/src/containers/ResultsChart.jsx`)
-- `@stomp/stompjs` 7.0 - STOMP over WebSocket client
+- react-router-dom 7.18 - Client-side routing (`planningpoker-web/src/App.jsx`)
+- chart.js 4.6 + react-chartjs-2 5.2 - Results bar chart (`planningpoker-web/src/containers/ResultsChart.jsx`)
+- `@stomp/stompjs` 7.5 - STOMP over WebSocket client
 - sockjs-client 1.6.1 - SockJS transport fallback
 - Both consumed via custom `useStomp` hook at `planningpoker-web/src/hooks/useStomp.js`
-- axios 1.15 - REST API calls (`planningpoker-web/src/actions/index.js`)
-- Vitest 4.1 - Frontend unit test runner (config in `planningpoker-web/vite.config.js`)
-- `@playwright/test` 1.59 - E2E tests (config at `planningpoker-web/playwright.config.js`)
-- JUnit 6.0 (`junit-bom:6.0.3`) - Backend unit tests
-- Mockito 5.23 - Backend mocking
-- Vite 8.0 + `@vitejs/plugin-react` 6.0 - Frontend build and dev server (`planningpoker-web/vite.config.js`)
+- axios 1.21 - REST API calls (`planningpoker-web/src/actions/index.js`)
+- Vitest 5.0 - Frontend unit test runner (config in `planningpoker-web/vite.config.js`)
+- `@playwright/test` 1.65 - E2E tests (config at `planningpoker-web/playwright.config.js`)
+- JUnit 6.1 (`junit-bom:6.1.3`) - Backend unit tests
+- Mockito 5.25 - Backend mocking
+- Vite 8.4 + `@vitejs/plugin-react` 6.3 - Frontend build and dev server (`planningpoker-web/vite.config.js`)
 - Gradle 9.9 - Backend build and packaging (`build.gradle`, `planningpoker-api/build.gradle`)
 - JaCoCo - Backend code coverage reporting (configured in `planningpoker-api/build.gradle`)
 - Spring Boot DevTools - Live reload in development
 ## Key Dependencies
-- `com.google.guava:guava:33.6.0-jre` - Synchronized `ListMultimap` used for all session/user/estimate storage in `planningpoker-api/src/main/java/com/richashworth/planningpoker/service/SessionManager.java`
-- `org.apache.commons:commons-lang3:3.17.0` - Utility methods (backend)
+- `com.google.guava:guava:33.8.0-jre` - Synchronized `ListMultimap` used for all session/user/estimate storage in `planningpoker-api/src/main/java/com/richashworth/planningpoker/service/SessionManager.java`
 - `org.springframework.boot:spring-boot-starter-websocket` - STOMP WebSocket broker
 - `org.springframework.boot:spring-boot-starter-actuator` - Health check endpoint at `/actuator/health`
 - `lodash` 4.17.21 - Frontend utility functions
@@ -186,7 +185,7 @@ A real-time planning poker web app for distributed teams. Hosts pick an estimati
 - JDK 25 (Eclipse Temurin for everyday dev; **GraalVM CE 25** required for `nativeCompile`)
 - Backend on port 9000; frontend dev server on port 3000 (proxies API calls to 9000)
 - Deployed as a GraalVM native binary: `planningpoker-api/build/native/nativeCompile/planningpoker`
-- Docker: multi-stage `Dockerfile` (Node frontend → GraalVM CE 25 native compile → `debian:bookworm-slim` runtime); built from source on every Railway redeploy
+- Docker: multi-stage `Dockerfile` (Node frontend → GraalVM CE 25 native compile → distroless runtime); built from source on every Railway redeploy
 - Health check: `GET /actuator/health`
 
 ## Conventions
@@ -257,17 +256,17 @@ A real-time planning poker web app for distributed teams. Hosts pick an estimati
 - Used by: React Router in `planningpoker-web/src/App.jsx`
 - Purpose: Redux-connected components that read state and dispatch actions
 - Location: `planningpoker-web/src/containers/`
-- Contains: `Header.jsx`, `GamePane.jsx`, `Vote.jsx`, `Results.jsx`, `UsersTable.jsx`
+- Contains: `Header.jsx`, `SessionHeader.jsx`, `GamePane.jsx`, `Vote.jsx`, `Results.jsx`, `ResultsChart.jsx`, `ResultsTable.jsx`, `UsersTable.jsx`, `SpectatorsTable.jsx`, `SessionHistory.jsx`
 - Depends on: Redux store (`useSelector`, `useDispatch`), actions
 - Used by: Pages
 - Purpose: Presentational components with no Redux coupling
 - Location: `planningpoker-web/src/components/`
-- Contains: `Footer.jsx`, `NameInput.jsx`, `ResultsChart.jsx`, `ResultsTable.jsx`
+- Contains: `Footer.jsx`, `Logo.jsx`, `NameInput.jsx`, `SchemeTile.jsx`, `ConsensusCardRail.jsx`, `LiveAnnouncer.jsx`
 - Depends on: Props only
 - Used by: Containers
 - Purpose: Client-side application state
 - Location: `planningpoker-web/src/reducers/`
-- Contains: `reducer_game.js` (session/player identity), `reducer_results.js` (vote results), `reducer_users.js` (session participant list), `reducer_vote.js` (voted flag)
+- Contains: `reducer_game.js` (session/player identity), `reducer_results.js` (vote results), `reducer_users.js` (session participant list), `reducer_spectators.js`, `reducer_vote.js` (voted flag), `reducer_rounds.js` (completed-round history), `reducer_consensus.js` (host consensus override), `reducer_notification.js`
 - Depends on: action constants from `planningpoker-web/src/actions/index.js`
 - Used by: All containers via `useSelector`
 - Purpose: Redux action creators; REST calls are initiated here using axios
