@@ -65,6 +65,17 @@ describe('SessionHistory', () => {
     cleanup()
   })
 
+  it('shows the date and the time to the second for a completed round', () => {
+    renderWithStore(<SessionHistory />, {
+      preloadedState: baseState({
+        rounds: [{ ...completedRound, timestamp: '2026-04-21T10:00:42.000Z' }],
+      }),
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Show session history/i }))
+    // Locale and timezone independent: day of month, then minutes and seconds
+    expect(screen.getByText(/21.*:\d{2}:42/)).toBeTruthy()
+  })
+
   describe('visibility', () => {
     it('renders nothing on a fresh session before any vote or completed round', () => {
       const { container } = renderWithStore(<SessionHistory />, { preloadedState: baseState() })
