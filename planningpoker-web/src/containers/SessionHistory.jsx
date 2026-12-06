@@ -13,8 +13,16 @@ import { calcConsensus } from '../utils/consensus'
 import { generateCsv, downloadCsv } from '../utils/csvExport'
 import { generateMarkdownTable, copyToClipboard } from '../utils/markdownExport'
 
-const fmtTime = (iso) =>
-  new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+const fmtDateTime = (iso) =>
+  new Date(iso).toLocaleString(undefined, {
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+    timeZoneName: 'short',
+  })
 
 // includeInflight=true treats the live round as part of history (results screen, post-reveal).
 // On the voting screen, leave it false so the current round never feeds the count or the CSV
@@ -166,7 +174,7 @@ export default function SessionHistory({ consensusOverride = null, includeInflig
                 key={roundNumber}
                 sx={{
                   display: 'grid',
-                  gridTemplateColumns: 'auto 1fr auto minmax(40px, max-content)',
+                  gridTemplateColumns: 'auto 1fr minmax(40px, max-content)',
                   alignItems: 'center',
                   gap: 1.5,
                   px: 1.75,
@@ -187,28 +195,43 @@ export default function SessionHistory({ consensusOverride = null, includeInflig
                 >
                   #{roundNumber}
                 </Typography>
-                <Typography
+                {/* Timestamp sits under the label on narrow screens so the label keeps its width */}
+                <Box
                   sx={{
-                    color: 'text.primary',
-                    fontSize: '0.8125rem',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
+                    display: 'flex',
+                    flexDirection: { xs: 'column', sm: 'row' },
+                    alignItems: { sm: 'center' },
+                    columnGap: 1.5,
+                    minWidth: 0,
                   }}
                 >
-                  {r.label || <em>No label</em>}
-                </Typography>
-                <Typography
-                  sx={{
-                    color: isInflight ? 'primary.main' : 'text.disabled',
-                    fontSize: '0.6875rem',
-                    fontWeight: isInflight ? 700 : 400,
-                    letterSpacing: isInflight ? '0.06em' : 'normal',
-                    textTransform: isInflight ? 'uppercase' : 'none',
-                  }}
-                >
-                  {isInflight ? 'Current' : fmtTime(r.timestamp)}
-                </Typography>
+                  <Typography
+                    sx={{
+                      color: 'text.primary',
+                      fontSize: '0.8125rem',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                      flex: { sm: 1 },
+                      minWidth: 0,
+                    }}
+                  >
+                    {r.label || <em>No label</em>}
+                  </Typography>
+                  <Typography
+                    sx={{
+                      color: isInflight ? 'primary.main' : 'text.disabled',
+                      fontSize: '0.6875rem',
+                      fontWeight: isInflight ? 700 : 400,
+                      letterSpacing: isInflight ? '0.06em' : 'normal',
+                      textTransform: isInflight ? 'uppercase' : 'none',
+                      fontVariantNumeric: 'tabular-nums',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {isInflight ? 'Current' : fmtDateTime(r.timestamp)}
+                  </Typography>
+                </Box>
                 <Box
                   data-testid="round-consensus"
                   sx={{
