@@ -21,6 +21,7 @@ const fmtDateTime = (iso) =>
     minute: '2-digit',
     second: '2-digit',
     hourCycle: 'h23',
+    timeZoneName: 'short',
   })
 
 // includeInflight=true treats the live round as part of history (results screen, post-reveal).

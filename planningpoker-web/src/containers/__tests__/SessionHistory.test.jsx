@@ -65,15 +65,15 @@ describe('SessionHistory', () => {
     cleanup()
   })
 
-  it('shows the date and a 24-hour time to the second for a completed round', () => {
+  it('shows the date, a 24-hour time to the second and the timezone', () => {
     // Built from local-time parts so the expected hour holds in any timezone
     const timestamp = new Date(2026, 3, 21, 15, 7, 42).toISOString()
     renderWithStore(<SessionHistory />, {
       preloadedState: baseState({ rounds: [{ ...completedRound, timestamp }] }),
     })
     fireEvent.click(screen.getByRole('button', { name: /Show session history/i }))
-    const shown = screen.getByText(/21.*15:07:42/)
-    expect(shown.textContent).not.toMatch(/[ap]\.?m/i)
+    const shown = screen.getByText(/21.*15:07:42 \S+/)
+    expect(shown.textContent).not.toMatch(/\b[ap]\.?m\b/i)
   })
 
   describe('visibility', () => {
