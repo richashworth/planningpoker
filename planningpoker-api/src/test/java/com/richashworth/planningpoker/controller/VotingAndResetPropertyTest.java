@@ -23,23 +23,22 @@ import net.jqwik.api.Combinators;
 import net.jqwik.api.ForAll;
 import net.jqwik.api.Property;
 import net.jqwik.api.Provide;
-import net.jqwik.api.Tuple;
+import net.jqwik.api.state.Action;
+import net.jqwik.api.state.ActionChain;
+import net.jqwik.api.state.Transformer;
 
 /**
- * Property-based tests for the voting & reset slice, derived from the verified {@code
- * specs/VotingAndReset.tla}.
+ * Stateful property-based tests for the voting & reset slice, written with jqwik's {@link
+ * ActionChain} API so that each TLA+ action in {@code specs/VotingAndReset.tla} maps to one jqwik
+ * {@link Action}: the action's guard becomes {@code precondition}, and its primed variables become
+ * the update to the model inside the transformer.
  *
- * <p>jqwik generates random sequences of spec actions ({@code CastVote}, {@code UpdateVote}, {@code
- * ResetWithVotes}, {@code ResetEmpty}) plus requests the spec's guards should reject (illegal
- * values, non-members, spectators, non-host resets). Each step is applied both to the real
- * controllers and to a small reference model that mirrors the spec's variables ({@code
- * serverRound}, {@code serverVotes}, {@code history}). After every step the test checks that the
- * two agree and that the spec's safety invariants hold. On failure, jqwik shrinks the sequence to a
- * minimal reproduction.
+ * <p>The chain's state is a {@link World}: the real controllers plus the spec's variables ({@code
+ * serverRound}, {@code serverVotes}, {@code history}). Each action calls the backend, applies the
+ * spec's update to the model, and checks the two agree. The spec's invariants are registered on the
+ * chain and checked after every step. On failure, jqwik shrinks the chain to a minimal sequence.
  *
- * <p>Scope: sequences run on a single thread, so these tests check the logic of each action, not
- * thread interleavings. Interleavings are covered by TLC (exhaustively, on the model) and by {@link
- * VotingAndResetConcurrencyTest} (by stress, on the code).
+ * <p>Sequences run on a single thread: see {@link VotingAndResetConcurrencyTest} for interleavings.
  */
 class VotingAndResetPropertyTest {
 
@@ -47,173 +46,251 @@ class VotingAndResetPropertyTest {
   private static final List<String> VOTERS = List.of(HOST, "Bob", "Carol");
   private static final String SPECTATOR = "Sam";
   private static final String NON_MEMBER = "Eve";
+  private static final List<String> VALUES = List.of("1", "2", "3", "5", "?");
   private static final List<String> ILLEGAL_VALUES = List.of("4", "42", "", "XL");
 
-  /** A single request against the backend. */
-  sealed interface Op permits Vote, Reset {}
-
-  record Vote(String user, String value) implements Op {}
-
-  record Reset(String user) implements Op {}
-
   @Property(tries = 500)
-  void controllersFollowTheSpec(@ForAll("operations") List<Op> ops) {
-    SessionManager sessionManager = new SessionManager();
-    MessagingUtils messagingUtils = mock(MessagingUtils.class);
-    GameController gameController = new GameController(sessionManager, messagingUtils);
-    VoteController voteController = new VoteController(sessionManager, messagingUtils);
+  void controllersFollowTheSpec(@ForAll("chains") ActionChain<World> chain) {
+    chain
+        .withInvariant("OneVotePerMember", World::checkOneVotePerMember)
+        .withInvariant("AllVotesLegal", World::checkAllVotesLegal)
+        .withInvariant("HistoryRoundsBelowCurrent", World::checkHistoryRoundsBelowCurrent)
+        .withInvariant("NoEmptySnapshots", World::checkNoEmptySnapshots)
+        .run();
+  }
 
-    String sessionId =
-        gameController
-            .createSession(new CreateSessionRequest(HOST, "fibonacci", null, true, null))
-            .sessionId();
-    for (String voter : VOTERS.subList(1, VOTERS.size())) {
-      gameController.joinSession(sessionId, voter, false);
+  @Provide
+  Arbitrary<ActionChain<World>> chains() {
+    return ActionChain.startWith(World::new)
+        .withAction(3, new CastVote())
+        .withAction(3, new UpdateVote())
+        .withAction(2, resetWithVotes())
+        .withAction(1, resetEmpty())
+        .withAction(1, new RejectedVote())
+        .withAction(1, new NonHostReset())
+        .withMaxTransformations(30);
+  }
+
+  // ---------- spec actions ----------
+
+  /** CastVote(m, v): guard serverVotes[m] = NoVote. */
+  static class CastVote implements Action.Dependent<World> {
+    @Override
+    public boolean precondition(World w) {
+      return VOTERS.stream().anyMatch(m -> !w.hasVoted(m));
     }
-    gameController.joinSession(sessionId, SPECTATOR, true);
 
-    Set<String> legalValues = new HashSet<>(sessionManager.getSessionLegalValues(sessionId));
-    Model model = new Model();
-
-    for (Op op : ops) {
-      int roundBefore = sessionManager.getRound(sessionId);
-      switch (op) {
-        case Vote v -> {
-          if (model.canVote(v.user(), legalValues.contains(v.value()))) {
-            voteController.vote(sessionId, v.user(), v.value());
-            model.vote(v.user(), v.value());
-          } else {
-            assertThrows(
-                IllegalArgumentException.class,
-                () -> voteController.vote(sessionId, v.user(), v.value()),
-                "spec guard should reject " + v);
-          }
-        }
-        case Reset r -> {
-          if (model.isHost(r.user())) {
-            gameController.reset(sessionId, r.user(), null);
-            model.reset();
-          } else {
-            // Non-members fail the membership check; members who aren't the host fail requireHost.
-            Class<? extends RuntimeException> expected =
-                model.isMember(r.user())
-                    ? HostActionException.class
-                    : IllegalArgumentException.class;
-            assertThrows(
-                expected,
-                () -> gameController.reset(sessionId, r.user(), null),
-                "only the host may reset, but " + r + " succeeded");
-          }
-        }
-      }
-      assertMatchesModel(model, sessionManager, sessionId, op);
-      assertInvariants(sessionManager, sessionId, legalValues, roundBefore);
+    @Override
+    public Arbitrary<Transformer<World>> transformer(World w) {
+      Arbitrary<String> notYetVoted =
+          anyCase(Arbitraries.of(VOTERS.stream().filter(m -> !w.hasVoted(m)).toList()));
+      return Combinators.combine(notYetVoted, Arbitraries.of(VALUES))
+          .as(
+              (m, v) ->
+                  Transformer.mutate(
+                      "CastVote(" + m + ", " + v + ")",
+                      s -> {
+                        s.voteController.vote(s.sessionId, m, v);
+                        s.serverVotes.put(key(m), v);
+                        s.checkMatchesSpec();
+                      }));
     }
   }
 
-  // ---------- reference model: the spec's serverRound / serverVotes / history ----------
+  /** UpdateVote(m, v): guards serverVotes[m] \in LegalValues and serverVotes[m] # v. */
+  static class UpdateVote implements Action.Dependent<World> {
+    @Override
+    public boolean precondition(World w) {
+      return !w.serverVotes.isEmpty();
+    }
 
-  private static final class Model {
-    int round = 0;
-    final Map<String, String> votes = new HashMap<>(); // keyed by lower-cased user name
+    @Override
+    public Arbitrary<Transformer<World>> transformer(World w) {
+      Arbitrary<String> hasVoted =
+          anyCase(Arbitraries.of(VOTERS.stream().filter(w::hasVoted).toList()));
+      return hasVoted.flatMap(
+          m ->
+              Arbitraries.of(VALUES)
+                  .filter(v -> !v.equals(w.serverVotes.get(key(m))))
+                  .map(
+                      v ->
+                          Transformer.mutate(
+                              "UpdateVote(" + m + ", " + v + ")",
+                              s -> {
+                                s.voteController.vote(s.sessionId, m, v);
+                                s.serverVotes.put(key(m), v);
+                                s.checkMatchesSpec();
+                              })));
+    }
+  }
+
+  /** ResetWithVotes: guard HasAnyVote(serverVotes); snapshot, clear, increment. */
+  static Action<World> resetWithVotes() {
+    return Action.<World>when(w -> !w.serverVotes.isEmpty())
+        .describeAs("ResetWithVotes")
+        .justMutate(
+            w -> {
+              w.gameController.reset(w.sessionId, HOST, null);
+              w.history.add(Map.copyOf(w.serverVotes));
+              w.serverVotes.clear();
+              w.serverRound++;
+              w.checkMatchesSpec();
+            });
+  }
+
+  /** ResetEmpty: guard ~HasAnyVote(serverVotes); increment only. */
+  static Action<World> resetEmpty() {
+    return Action.<World>when(w -> w.serverVotes.isEmpty())
+        .describeAs("ResetEmpty")
+        .justMutate(
+            w -> {
+              w.gameController.reset(w.sessionId, HOST, null);
+              w.serverRound++;
+              w.checkMatchesSpec();
+            });
+  }
+
+  // ---------- requests the spec's guards forbid: must throw and change nothing ----------
+
+  static class RejectedVote implements Action.Independent<World> {
+    @Override
+    public Arbitrary<Transformer<World>> transformer() {
+      Arbitrary<String[]> illegalValue =
+          Combinators.combine(Arbitraries.of(VOTERS), Arbitraries.of(ILLEGAL_VALUES))
+              .as((m, v) -> new String[] {m, v});
+      Arbitrary<String[]> notAVoter =
+          Combinators.combine(
+                  anyCase(Arbitraries.of(SPECTATOR, NON_MEMBER)), Arbitraries.of(VALUES))
+              .as((m, v) -> new String[] {m, v});
+      return Arbitraries.oneOf(illegalValue, notAVoter)
+          .map(
+              mv ->
+                  Transformer.mutate(
+                      "RejectedVote(" + mv[0] + ", " + mv[1] + ")",
+                      s -> {
+                        assertThrows(
+                            IllegalArgumentException.class,
+                            () -> s.voteController.vote(s.sessionId, mv[0], mv[1]));
+                        s.checkMatchesSpec();
+                      }));
+    }
+  }
+
+  static class NonHostReset implements Action.Independent<World> {
+    @Override
+    public Arbitrary<Transformer<World>> transformer() {
+      return anyCase(Arbitraries.of("Bob", SPECTATOR, NON_MEMBER))
+          .map(
+              m ->
+                  Transformer.mutate(
+                      "NonHostReset(" + m + ")",
+                      s -> {
+                        assertThrows(
+                            expectedRejection(m),
+                            () -> s.gameController.reset(s.sessionId, m, null),
+                            "only the host may reset, but " + m + " succeeded");
+                        s.checkMatchesSpec();
+                      }));
+    }
+  }
+
+  /** Non-members fail the membership check; other members fail requireHost. */
+  private static Class<? extends RuntimeException> expectedRejection(String user) {
+    return NON_MEMBER.equalsIgnoreCase(user)
+        ? IllegalArgumentException.class
+        : HostActionException.class;
+  }
+
+  // ---------- the chain's state: real backend + the spec's variables ----------
+
+  static final class World {
+    final SessionManager sessionManager = new SessionManager();
+    final MessagingUtils messagingUtils = mock(MessagingUtils.class);
+    final GameController gameController = new GameController(sessionManager, messagingUtils);
+    final VoteController voteController = new VoteController(sessionManager, messagingUtils);
+    final String sessionId;
+    final Set<String> legalValues;
+
+    // The spec's variables
+    int serverRound = 0;
+    final Map<String, String> serverVotes = new HashMap<>(); // keyed by lower-cased name
     final List<Map<String, String>> history = new ArrayList<>();
 
-    boolean canVote(String user, boolean legalValue) {
-      return legalValue && isVoter(user);
-    }
-
-    boolean isVoter(String user) {
-      return VOTERS.stream().anyMatch(v -> v.equalsIgnoreCase(user));
-    }
-
-    boolean isMember(String user) {
-      return isVoter(user) || SPECTATOR.equalsIgnoreCase(user);
-    }
-
-    boolean isHost(String user) {
-      return HOST.equalsIgnoreCase(user);
-    }
-
-    /** CastVote when the member has no vote yet; UpdateVote (replace) when they do. */
-    void vote(String user, String value) {
-      votes.put(user.toLowerCase(Locale.ROOT), value);
-    }
-
-    /** ResetWithVotes snapshots a non-empty round; ResetEmpty does not. Both clear and advance. */
-    void reset() {
-      if (!votes.isEmpty()) {
-        history.add(Map.copyOf(votes));
+    World() {
+      sessionId =
+          gameController
+              .createSession(new CreateSessionRequest(HOST, "fibonacci", null, true, null))
+              .sessionId();
+      for (String voter : VOTERS.subList(1, VOTERS.size())) {
+        gameController.joinSession(sessionId, voter, false);
       }
-      votes.clear();
-      round++;
+      gameController.joinSession(sessionId, SPECTATOR, true);
+      legalValues = new HashSet<>(sessionManager.getSessionLegalValues(sessionId));
     }
+
+    boolean hasVoted(String member) {
+      return serverVotes.containsKey(key(member));
+    }
+
+    void checkMatchesSpec() {
+      assertEquals(serverRound, sessionManager.getRound(sessionId), "serverRound");
+      assertEquals(serverVotes, byUser(sessionManager.getResults(sessionId)), "serverVotes");
+      assertEquals(
+          history,
+          sessionManager.getCompletedRounds(sessionId).stream()
+              .map(r -> byUser(r.votes()))
+              .toList(),
+          "history");
+    }
+
+    void checkOneVotePerMember() {
+      Set<String> seen = new HashSet<>();
+      for (Estimate e : sessionManager.getResults(sessionId)) {
+        assertTrue(seen.add(key(e.userName())), "more than one vote for " + e.userName());
+      }
+    }
+
+    void checkAllVotesLegal() {
+      for (Estimate e : sessionManager.getResults(sessionId)) {
+        assertTrue(legalValues.contains(e.estimateValue()), e.toString());
+      }
+    }
+
+    void checkHistoryRoundsBelowCurrent() {
+      int round = sessionManager.getRound(sessionId);
+      for (Round r : sessionManager.getCompletedRounds(sessionId)) {
+        assertTrue(r.round() < round, r.round() + " >= " + round);
+      }
+    }
+
+    void checkNoEmptySnapshots() {
+      for (Round r : sessionManager.getCompletedRounds(sessionId)) {
+        assertTrue(!r.votes().isEmpty(), "empty snapshot for round " + r.round());
+      }
+    }
+
+    @Override
+    public String toString() {
+      return "World[round=" + serverRound + ", votes=" + serverVotes + "]";
+    }
+  }
+
+  // ---------- helpers ----------
+
+  private static String key(String user) {
+    return user.toLowerCase(Locale.ROOT);
   }
 
   private static Map<String, String> byUser(List<Estimate> estimates) {
     Map<String, String> map = new HashMap<>();
     for (Estimate e : estimates) {
-      map.put(e.userName().toLowerCase(Locale.ROOT), e.estimateValue());
+      map.put(key(e.userName()), e.estimateValue());
     }
     return map;
   }
 
-  private static void assertMatchesModel(
-      Model model, SessionManager sessionManager, String sessionId, Op op) {
-    assertEquals(model.round, sessionManager.getRound(sessionId), "round after " + op);
-    assertEquals(model.votes, byUser(sessionManager.getResults(sessionId)), "votes after " + op);
-    List<Map<String, String>> actualHistory =
-        sessionManager.getCompletedRounds(sessionId).stream().map(r -> byUser(r.votes())).toList();
-    assertEquals(model.history, actualHistory, "history after " + op);
-  }
-
-  // ---------- the spec's safety invariants, checked against the real state ----------
-
-  private static void assertInvariants(
-      SessionManager sessionManager, String sessionId, Set<String> legalValues, int roundBefore) {
-    int round = sessionManager.getRound(sessionId);
-    List<Estimate> votes = sessionManager.getResults(sessionId);
-    List<Round> history = sessionManager.getCompletedRounds(sessionId);
-
-    // RoundMonotonic
-    assertTrue(round >= roundBefore, "RoundMonotonic: " + roundBefore + " -> " + round);
-
-    // TypeOK: at most one vote per member per round (serverVotes is a function of Members)
-    Set<String> voters = new HashSet<>();
-    for (Estimate e : votes) {
-      assertTrue(
-          voters.add(e.userName().toLowerCase(Locale.ROOT)),
-          "TypeOK: more than one vote for " + e.userName());
-    }
-
-    // AllVotesLegal
-    for (Estimate e : votes) {
-      assertTrue(legalValues.contains(e.estimateValue()), "AllVotesLegal: " + e);
-    }
-
-    for (Round r : history) {
-      // HistoryRoundsBelowCurrent
-      assertTrue(r.round() < round, "HistoryRoundsBelowCurrent: " + r.round() + " >= " + round);
-      // NoEmptySnapshots
-      assertTrue(!r.votes().isEmpty(), "NoEmptySnapshots: round " + r.round());
-      // HistoryVotesLegal
-      for (Estimate e : r.votes()) {
-        assertTrue(legalValues.contains(e.estimateValue()), "HistoryVotesLegal: " + e);
-      }
-    }
-  }
-
-  // ---------- generators ----------
-
-  @Provide
-  Arbitrary<List<Op>> operations() {
-    return Arbitraries.frequencyOf(
-            Tuple.of(6, legalVote()), Tuple.of(2, rejectedVote()), Tuple.of(3, reset()))
-        .list()
-        .ofMaxSize(30);
-  }
-
-  /** User names with random casing: membership and host checks are case-insensitive. */
-  private Arbitrary<String> withRandomCase(Arbitrary<String> names) {
+  /** Membership, host and replacement checks are case-insensitive, so vary the case. */
+  private static Arbitrary<String> anyCase(Arbitrary<String> names) {
     return Combinators.combine(names, Arbitraries.of(0, 1, 2))
         .as(
             (name, c) ->
@@ -222,25 +299,5 @@ class VotingAndResetPropertyTest {
                   case 2 -> name.toUpperCase(Locale.ROOT);
                   default -> name;
                 });
-  }
-
-  private Arbitrary<Op> legalVote() {
-    return Combinators.combine(
-            withRandomCase(Arbitraries.of(VOTERS)), Arbitraries.of("1", "2", "3", "5", "?"))
-        .as(Vote::new);
-  }
-
-  private Arbitrary<Op> rejectedVote() {
-    Arbitrary<Op> illegalValue =
-        Combinators.combine(Arbitraries.of(VOTERS), Arbitraries.of(ILLEGAL_VALUES)).as(Vote::new);
-    Arbitrary<Op> notAVoter =
-        Combinators.combine(
-                withRandomCase(Arbitraries.of(SPECTATOR, NON_MEMBER)), Arbitraries.of("1", "2"))
-            .as(Vote::new);
-    return Arbitraries.oneOf(illegalValue, notAVoter);
-  }
-
-  private Arbitrary<Op> reset() {
-    return withRandomCase(Arbitraries.of(HOST, "Bob", SPECTATOR, NON_MEMBER)).map(Reset::new);
   }
 }
