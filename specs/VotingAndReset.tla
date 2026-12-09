@@ -8,7 +8,7 @@
 \* differed from the backend in two ways, since fixed:
 \*   - reset is host-only (#110, fixed in #112)
 \*   - re-vote replaces the prior value (#111, fixed in #113)
-\* VotingAndResetPropertyTest checks the backend against this spec.
+\* VotingAndResetCommandsTest checks the backend against this spec.
 
 EXTENDS Integers, Sequences, FiniteSets
 
