@@ -4,10 +4,11 @@
 \* a monotonic round counter, in-flight broadcasts (RESULTS / RESET),
 \* and per-member views reconciled by round/epoch.
 \*
-\* Note: this spec intentionally captures the *intended* behavior, which
-\* differs from the current backend in two ways:
-\*   - reset is host-only here (backend allows any session member)
-\*   - re-vote replaces the prior value (backend silently drops it)
+\* Note: when first written, this spec captured *intended* behavior that
+\* differed from the backend in two ways, since fixed:
+\*   - reset is host-only (#110, fixed in #112)
+\*   - re-vote replaces the prior value (#111, fixed in #113)
+\* VotingAndResetCommandsTest checks the backend against this spec.
 
 EXTENDS Integers, Sequences, FiniteSets
 
