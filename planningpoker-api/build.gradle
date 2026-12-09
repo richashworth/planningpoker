@@ -2,6 +2,8 @@ plugins {
     id "org.springframework.boot" version "4.2.0"
     id 'io.spring.dependency-management' version '1.1.7'
     id 'java'
+    // Scala is used only for test sources (src/test/scala): ScalaCheck stateful property tests.
+    id 'scala'
     id 'jacoco'
     id 'com.diffplug.spotless' version '8.12.0'
     id 'org.graalvm.buildtools.native' version '1.1.20'
@@ -66,6 +68,8 @@ dependencies {
     testImplementation 'org.mockito:mockito-junit-jupiter:5.25.0'
     testImplementation 'org.mockito:mockito-core:5.25.0'
     testImplementation 'net.jqwik:jqwik:1.10.2'
+    testImplementation 'org.scala-lang:scala3-library_3:3.10.1'
+    testImplementation 'org.scalacheck:scalacheck_3:1.20.0'
 }
 
 tasks.named('test') {
