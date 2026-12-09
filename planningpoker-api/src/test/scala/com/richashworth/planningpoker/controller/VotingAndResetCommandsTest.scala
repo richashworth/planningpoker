@@ -164,7 +164,19 @@ object VotingAndReset extends Commands {
     def nextState(s: Model) = s.copy(round = s.round + 1)
   }
 
-  /** Shared by every accepted action: the backend must end up where the spec says. */
+  /** Shared by every accepted action. After the backend runs the action, three things are checked:
+    *
+    *   1. The state matches the spec. The backend's round, votes and history must equal what the
+    *      action's `nextState` says they should be. This is the check that catches a vote the
+    *      backend dropped, because the state is still legal, just not what the spec says.
+    *   2. `RoundMonotonic`: the round number is never lower than before the action (the spec's
+    *      `[][serverRound' >= serverRound]_vars`). It compares two states, so it can't be an
+    *      invariant.
+    *   3. The invariants hold in the new state (see `invariants`).
+    *
+    * `VotesClearedAfterReset` is covered by (1): `nextState` for the reset actions empties the
+    * votes, and the backend must match it.
+    */
   trait Step extends SuccessCommand {
     type Result = Snapshot
     def postCondition(before: Model, after: Snapshot): Prop = {
@@ -175,10 +187,22 @@ object VotingAndReset extends Commands {
     }
   }
 
+  /** Predicates over a single state, checked after every accepted action. Each is named after its
+    * counterpart in `specs/VotingAndReset.tla`, except `OneVotePerMember`.
+    *
+    * Not checked here: `HistoryVotesLegal`, `KnownRoundBoundedByServer` and `ViewValuesLegal`.
+    * The last two are about client views and in-flight broadcasts, which the backend doesn't hold.
+    * The liveness property `ResetEventuallyObserved` can't be checked by a test.
+    */
   def invariants(s: Snapshot): Prop =
+    // No TLA+ counterpart: the spec's votes are a function from member to value, so a double vote
+    // can't be written down. The backend keeps a list, so count the ballots against the members.
     (s.ballots == s.model.votes.size) :| "OneVotePerMember" &&
+      // Every current vote is one of the session's legal values.
       s.model.votes.values.forall(Legal.contains) :| "AllVotesLegal" &&
+      // Every completed round in the history is older than the current round.
       s.model.history.forall(_._1 < s.model.round) :| "HistoryRoundsBelowCurrent" &&
+      // No completed round was saved with zero votes.
       s.model.history.forall(_._2.nonEmpty) :| "NoEmptySnapshots"
 
   // ---------- requests the spec's guards forbid: must throw and change nothing ----------
@@ -195,6 +219,10 @@ object VotingAndReset extends Commands {
       else classOf[HostActionException]
   }
 
+  /** A request the spec's guards forbid. Two things are checked: the backend rejected it with the
+    * expected exception, and the state is exactly what it was before. The host-only reset rule is
+    * only visible this way, as a rejected `NonHostReset`.
+    */
   trait Rejected extends Command {
     type Result = (Try[Unit], Snapshot)
     def call(b: Backend): Unit
